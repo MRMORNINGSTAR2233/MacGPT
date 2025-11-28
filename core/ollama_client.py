@@ -22,11 +22,12 @@ class OllamaClient:
     _tools_cache = None
     _tools_cache_hash = None
     
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, model: str = None):
         self.config = config
         self.ollama_config = config.get('ollama', {})
         self.endpoint = self.ollama_config.get('endpoint', 'http://localhost:11434')
-        self.model = self.ollama_config.get('model', 'gemma2:27b')
+        # Use provided model, or fall back to config, then to first available model
+        self.model = model or self.ollama_config.get('model', 'llama3.2')
         self.temperature = self.ollama_config.get('temperature', 0.7)
         
         self.mcp_server = MCPServer(config)
@@ -197,6 +198,44 @@ class OllamaClient:
             "role": "system",
             "content": prompt
         }]
+    
+    def get_available_models(self) -> List[Dict[str, Any]]:
+        """Fetch list of available models from Ollama"""
+        try:
+            response = self.session.get(
+                f"{self.endpoint}/api/tags",
+                timeout=10
+            )
+            response.raise_for_status()
+            data = response.json()
+            models = data.get('models', [])
+            return [{
+                'name': m.get('name', ''),
+                'size': m.get('size', 0),
+                'modified_at': m.get('modified_at', ''),
+                'details': m.get('details', {})
+            } for m in models]
+        except requests.exceptions.RequestException as e:
+            print(f"Failed to fetch models: {e}", file=sys.stderr)
+            return []
+    
+    def get_model_names(self) -> List[str]:
+        """Get just the names of available models"""
+        models = self.get_available_models()
+        return [m['name'] for m in models]
+    
+    def set_model(self, model_name: str) -> bool:
+        """Change the active model"""
+        available = self.get_model_names()
+        if model_name in available:
+            self.model = model_name
+            # Update config as well
+            self.ollama_config['model'] = model_name
+            print(f"✅ Model changed to: {model_name}")
+            return True
+        else:
+            print(f"❌ Model '{model_name}' not found. Available: {', '.join(available)}")
+            return False
 
 
 # Optimized system prompt - shorter but effective
@@ -303,19 +342,56 @@ def listen_for_voice() -> Optional[str]:
         return None
 
 
+def select_model_interactive(client: OllamaClient) -> str:
+    """Interactive model selection at startup"""
+    print("\n🔍 Fetching available models from Ollama...")
+    models = client.get_model_names()
+    
+    if not models:
+        print("⚠️  No models found. Using default model.")
+        return client.model
+    
+    print(f"\n📋 Available models ({len(models)}):")
+    for i, model in enumerate(models, 1):
+        marker = "→" if model == client.model else " "
+        print(f"  {marker} {i}. {model}")
+    
+    print(f"\n💡 Press Enter to use current model ({client.model})")
+    print("   Or enter a number to select a different model")
+    
+    try:
+        choice = input("\nSelect model: ").strip()
+        if not choice:
+            return client.model
+        
+        idx = int(choice) - 1
+        if 0 <= idx < len(models):
+            selected = models[idx]
+            client.set_model(selected)
+            return selected
+        else:
+            print("Invalid selection, using current model.")
+            return client.model
+    except (ValueError, KeyboardInterrupt):
+        return client.model
+
+
 def interactive_mode():
     """Run interactive chat mode with Ollama"""
     config = load_config()
     client = OllamaClient(config)
     
+    # Interactive model selection at startup
+    select_model_interactive(client)
+    
     voice_mode = False
     
-    print("=" * 60)
+    print("\n" + "=" * 60)
     print("🤖 MacGPT Interactive Mode")
     print("=" * 60)
     print(f"Model: {client.model}")
     print(f"Available tools: {len(client.mcp_server.tools)}")
-    print("\nCommands: quit, reset, tools, voice on/off, listen")
+    print("\nCommands: quit, reset, tools, models, voice on/off, listen")
     print("=" * 60)
     print()
     
@@ -355,6 +431,11 @@ def interactive_mode():
                     print(f"  - {tool_name}")
                 print(f"  ... and {len(client.mcp_server.tools) - 20} more")
                 print()
+                continue
+            
+            if user_input.lower() == 'models':
+                select_model_interactive(client)
+                print(f"\n📍 Current model: {client.model}\n")
                 continue
             
             if user_input.lower() in ['voice on', 'voice']:

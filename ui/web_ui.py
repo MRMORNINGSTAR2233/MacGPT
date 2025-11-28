@@ -37,7 +37,7 @@ def get_cached_tools():
 def index():
     """Serve the main chat interface"""
     return render_template('index.html', 
-                         model=config['ollama']['model'],
+                         model=client.model,
                          tool_count=len(client.mcp_server.tools))
 
 
@@ -104,11 +104,49 @@ def list_tools():
 def get_config():
     """Get current configuration"""
     return jsonify({
-        'model': config['ollama']['model'],
+        'model': client.model,
         'endpoint': config['ollama']['endpoint'],
         'temperature': config['ollama']['temperature'],
         'tool_count': len(client.mcp_server.tools)
     })
+
+
+@app.route('/api/models', methods=['GET'])
+def list_models():
+    """List available Ollama models"""
+    models = client.get_available_models()
+    return jsonify({
+        'models': models,
+        'current_model': client.model
+    })
+
+
+@app.route('/api/models/switch', methods=['POST'])
+def switch_model():
+    """Switch to a different model"""
+    data = request.json
+    model_name = data.get('model', '')
+    
+    if not model_name:
+        return jsonify({'success': False, 'error': 'No model specified'}), 400
+    
+    success = client.set_model(model_name)
+    if success:
+        # Reset conversation when switching models
+        client.reset_conversation()
+        client.set_system_prompt(SYSTEM_PROMPT)
+        return jsonify({
+            'success': True,
+            'message': f'Switched to model: {model_name}',
+            'current_model': client.model
+        })
+    else:
+        available = client.get_model_names()
+        return jsonify({
+            'success': False,
+            'error': f'Model not found: {model_name}',
+            'available_models': available
+        }), 404
 
 
 # Web UI is started via start_web.py launcher

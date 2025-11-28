@@ -124,6 +124,115 @@
             font-weight: 600;
         }
 
+        /* Model Selector */
+        .model-selector {
+            position: relative;
+            display: inline-block;
+        }
+
+        .model-selector-btn {
+            background: var(--bg-tertiary);
+            border: 1px solid var(--border-color);
+            color: var(--text-secondary);
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .model-selector-btn:hover {
+            background: var(--bg-hover);
+            color: var(--text-primary);
+            border-color: var(--text-muted);
+        }
+
+        .model-selector-btn .arrow {
+            font-size: 10px;
+            transition: transform 0.2s ease;
+        }
+
+        .model-selector-btn.open .arrow {
+            transform: rotate(180deg);
+        }
+
+        .model-dropdown {
+            display: none;
+            position: absolute;
+            top: 100%;
+            left: 0;
+            margin-top: 4px;
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            min-width: 200px;
+            max-height: 300px;
+            overflow-y: auto;
+            z-index: 100;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+            animation: dropdownIn 0.15s ease;
+        }
+
+        .model-dropdown.active {
+            display: block;
+        }
+
+        @keyframes dropdownIn {
+            from {
+                opacity: 0;
+                transform: translateY(-8px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .model-option {
+            padding: 10px 14px;
+            font-size: 13px;
+            color: var(--text-secondary);
+            cursor: pointer;
+            transition: all 0.1s ease;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .model-option:hover {
+            background: var(--bg-tertiary);
+            color: var(--text-primary);
+        }
+
+        .model-option.current {
+            color: var(--accent);
+            font-weight: 500;
+        }
+
+        .model-option.current::after {
+            content: '✓';
+            color: var(--accent);
+        }
+
+        .model-option:first-child {
+            border-radius: 8px 8px 0 0;
+        }
+
+        .model-option:last-child {
+            border-radius: 0 0 8px 8px;
+        }
+
+        .model-dropdown-loading {
+            padding: 16px;
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 13px;
+        }
+
         /* Chat Container */
         .chat-wrapper {
             flex: 1;
@@ -668,7 +777,15 @@
                 <div class="logo-icon">⌘</div>
                 <span>MacGPT</span>
             </div>
-            <span class="model-badge">{{ model }}</span>
+            <div class="model-selector" id="modelSelector">
+                <button class="model-selector-btn" id="modelSelectorBtn" onclick="toggleModelDropdown()">
+                    <span id="currentModelName">{{ model }}</span>
+                    <span class="arrow">▼</span>
+                </button>
+                <div class="model-dropdown" id="modelDropdown">
+                    <div class="model-dropdown-loading">Loading models...</div>
+                </div>
+            </div>
         </div>
         <div class="header-right">
             <button class="header-btn" onclick="showTools()">
@@ -704,7 +821,7 @@
                     onkeydown="handleKeyDown(event)"
                     oninput="autoResize(this)"
                 ></textarea>
-                <button class="send-btn" id="sendBtn" onclick="sendMessage()">
+                <button class="send-btn" id="sendBtn" onclick="sendMessage()" title="Send message">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M22 2L11 13M22 2L15 22L11 13M11 13L2 9L22 2"/>
                     </svg>
@@ -971,6 +1088,98 @@
         function closeTools() {
             document.getElementById('toolsModal').classList.remove('active');
         }
+
+        // Model Selection Functions
+        let modelsLoaded = false;
+        let currentModel = '{{ model }}';
+
+        async function toggleModelDropdown() {
+            const dropdown = document.getElementById('modelDropdown');
+            const btn = document.getElementById('modelSelectorBtn');
+            const isOpen = dropdown.classList.contains('active');
+
+            if (isOpen) {
+                dropdown.classList.remove('active');
+                btn.classList.remove('open');
+            } else {
+                dropdown.classList.add('active');
+                btn.classList.add('open');
+                if (!modelsLoaded) {
+                    await loadModels();
+                }
+            }
+        }
+
+        async function loadModels() {
+            try {
+                const response = await fetch('/api/models');
+                const data = await response.json();
+                const dropdown = document.getElementById('modelDropdown');
+                currentModel = data.current_model;
+
+                if (data.models && data.models.length > 0) {
+                    dropdown.innerHTML = data.models.map(model => `
+                        <div class="model-option ${model.name === currentModel ? 'current' : ''}" 
+                             onclick="switchModel('${model.name}')">
+                            ${model.name}
+                        </div>
+                    `).join('');
+                    modelsLoaded = true;
+                } else {
+                    dropdown.innerHTML = '<div class="model-dropdown-loading">No models available</div>';
+                }
+            } catch (error) {
+                console.error('Error loading models:', error);
+                document.getElementById('modelDropdown').innerHTML = 
+                    '<div class="model-dropdown-loading">Failed to load models</div>';
+            }
+        }
+
+        async function switchModel(modelName) {
+            if (modelName === currentModel) {
+                toggleModelDropdown();
+                return;
+            }
+
+            try {
+                const response = await fetch('/api/models/switch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ model: modelName })
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    currentModel = data.current_model;
+                    document.getElementById('currentModelName').textContent = currentModel;
+                    
+                    // Update dropdown selection
+                    document.querySelectorAll('.model-option').forEach(opt => {
+                        opt.classList.toggle('current', opt.textContent.trim() === currentModel);
+                    });
+
+                    // Reset chat when model changes
+                    await resetChat();
+                    addMessage(`Switched to model: ${currentModel}`, 'assistant');
+                } else {
+                    console.error('Failed to switch model:', data.error);
+                }
+            } catch (error) {
+                console.error('Error switching model:', error);
+            }
+
+            toggleModelDropdown();
+        }
+
+        // Close dropdown when clicking outside
+        document.addEventListener('click', (e) => {
+            const selector = document.getElementById('modelSelector');
+            if (!selector.contains(e.target)) {
+                document.getElementById('modelDropdown').classList.remove('active');
+                document.getElementById('modelSelectorBtn').classList.remove('open');
+            }
+        });
 
         function handleKeyDown(event) {
             if (event.key === 'Enter' && !event.shiftKey) {
